@@ -194,6 +194,17 @@ IDEMPOTENCY_STATUS_SERVICE_UNAVAILABLE = 503
 CELERY_TASK_DEFAULT_QUEUE = 'default'
 CELERY_TASK_ROUTES = {
     'vault.tasks.reconcile_blockchain_transactions': {'queue': 'reconciliation'},
+    'vault.tasks.scheduled_reconciliation_job': {'queue': 'reconciliation'},
+    'vault.tasks.reconcile_wallet_task': {'queue': 'reconciliation'},
 }
 # Concurrency setting
 CELERY_WORKER_CONCURRENCY = 4
+
+# Celery Beat Schedule
+CELERY_BEAT_SCHEDULE = {
+    'reconcile-all-wallets-every-30-minutes': {
+        'task': 'vault.tasks.scheduled_reconciliation_job',
+        'schedule': 1800.0,
+    },
+}
+
