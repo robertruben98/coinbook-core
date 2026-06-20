@@ -3,7 +3,7 @@ from uuid import UUID
 from decimal import Decimal
 from ninja import NinjaAPI, Schema
 from django.core.exceptions import ValidationError
-from django.db import transaction, IntegrityError
+from django.db import transaction, IntegrityError, connection
 from django.shortcuts import get_object_or_404
 from .models import Wallet, JournalEntry, Posting, EntryType
 
@@ -119,3 +119,11 @@ def create_transaction(request, data: JournalEntryIn):
         return 400, {"error": "One or more wallets in the postings do not exist."}
     except Exception as e:
         return 400, {"error": f"Unexpected error: {str(e)}"}
+
+@api.get("/health", response={200: dict, 500: dict})
+def health_check(request):
+    try:
+        connection.ensure_connection()
+    except Exception as e:
+        return 500, {"status": "unhealthy", "error": str(e)}
+    return 200, {"status": "ok"}

@@ -22,6 +22,41 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # Load environment variables
 dotenv.load_dotenv(BASE_DIR / '.env')
 
+def check_environment(env_dict=None):
+    if env_dict is None:
+        env_dict = os.environ
+        
+    required_env_vars = ['DATABASE_URL', 'REDIS_URL', 'SECRET_KEY', 'DEBUG']
+    missing_vars = [var for var in required_env_vars if var not in env_dict]
+    if missing_vars:
+        raise ValueError(
+            f"Configuration Error: Missing required environment variables: {', '.join(missing_vars)}"
+        )
+    
+    debug_str = env_dict.get('DEBUG')
+    if debug_str not in ['True', 'False', '1', '0']:
+        raise ValueError(
+            f"Configuration Error: DEBUG environment variable must be 'True', 'False', '1', or '0'. Got '{debug_str}'."
+        )
+    
+    # Check production DEBUG values
+    is_debug = debug_str in ['True', '1']
+    if not is_debug:
+        insecure_keys = [
+            'django-insecure-fallback-dev-key',
+            'dev-secret-key-replace-in-prod',
+            'django-insecure-coinbook-dev-key-7n$r@j*q(p^&4u-$w7=1u*@0g3d1'
+        ]
+        sec_key = env_dict.get('SECRET_KEY')
+        if not sec_key or sec_key in insecure_keys:
+            raise ValueError(
+                "Security Error: A secure SECRET_KEY must be provided in production (when DEBUG is False)."
+            )
+
+# Run startup checks if not in test suite
+if not ('test' in sys.argv or any('pytest' in arg for arg in sys.argv)):
+    check_environment()
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
 
@@ -155,3 +190,10 @@ IDEMPOTENCY_STATUS_IN_PROGRESS = 409
 IDEMPOTENCY_ERROR_SERVICE_UNAVAILABLE = {"error": "Idempotency service unavailable. Transaction rejected for safety."}
 IDEMPOTENCY_STATUS_SERVICE_UNAVAILABLE = 503
 
+# Custom queues and routing
+CELERY_TASK_DEFAULT_QUEUE = 'default'
+CELERY_TASK_ROUTES = {
+    'vault.tasks.reconcile_blockchain_transactions': {'queue': 'reconciliation'},
+}
+# Concurrency setting
+CELERY_WORKER_CONCURRENCY = 4
