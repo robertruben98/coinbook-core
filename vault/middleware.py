@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 import redis
 from django.conf import settings
 from django.http import JsonResponse, HttpResponse
@@ -7,13 +8,41 @@ from django.utils.deprecation import MiddlewareMixin
 
 logger = logging.getLogger(__name__)
 
+UUID4_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+)
+
 class IdempotencyMiddleware(MiddlewareMixin):
     def __init__(self, get_response=None):
         super().__init__(get_response)
         redis_url = getattr(settings, 'REDIS_URL', 'redis://localhost:6379/0')
         self.redis_client = redis.Redis.from_url(redis_url, decode_responses=True)
-        self.lock_ttl = 60  # seconds for in-progress lock
-        self.response_ttl = 86400  # 24 hours to cache responses
+        self.lock_ttl = getattr(settings, 'IDEMPOTENCY_LOCK_TTL', 60)
+        self.response_ttl = getattr(settings, 'IDEMPOTENCY_RESPONSE_TTL', 86400)
+        
+        self.err_invalid_format = getattr(
+            settings,
+            'IDEMPOTENCY_ERROR_INVALID_FORMAT',
+            {"error": "Invalid Idempotency-Key header format. Must be a valid UUIDv4."}
+        )
+        self.status_invalid_format = getattr(settings, 'IDEMPOTENCY_STATUS_INVALID_FORMAT', 400)
+        
+        self.err_in_progress = getattr(
+            settings,
+            'IDEMPOTENCY_ERROR_IN_PROGRESS',
+            {"error": "A request with this idempotency key is already in progress."}
+        )
+        self.status_in_progress = getattr(settings, 'IDEMPOTENCY_STATUS_IN_PROGRESS', 409)
+        
+        self.err_service_unavailable = getattr(
+            settings,
+            'IDEMPOTENCY_ERROR_SERVICE_UNAVAILABLE',
+            {"error": "Idempotency service unavailable. Transaction rejected for safety."}
+        )
+        self.status_service_unavailable = getattr(settings, 'IDEMPOTENCY_STATUS_SERVICE_UNAVAILABLE', 503)
+
+    def is_valid_uuid4(self, val):
+        return bool(UUID4_RE.match(val))
 
     def process_request(self, request):
         if request.method not in ['POST', 'PUT', 'PATCH']:
@@ -22,6 +51,13 @@ class IdempotencyMiddleware(MiddlewareMixin):
         idempotency_key = request.headers.get('Idempotency-Key')
         if not idempotency_key:
             return None
+
+        # Validate UUIDv4 format of the header
+        if not self.is_valid_uuid4(idempotency_key):
+            return JsonResponse(
+                self.err_invalid_format,
+                status=self.status_invalid_format
+            )
 
         # Scope key prefix by endpoint to avoid collisions
         redis_key = f"idempotency:vault:{request.path}:{idempotency_key}"
@@ -40,8 +76,8 @@ class IdempotencyMiddleware(MiddlewareMixin):
                 
                 if stored_value == "IN_PROGRESS":
                     return JsonResponse(
-                        {"error": "A request with this idempotency key is already in progress."},
-                        status=409
+                        self.err_in_progress,
+                        status=self.status_in_progress
                     )
                 
                 try:
@@ -66,8 +102,8 @@ class IdempotencyMiddleware(MiddlewareMixin):
             logger.error(f"Redis error in IdempotencyMiddleware (read phase): {e}")
             # Fail-closed for crypto transactions to prevent double spends
             return JsonResponse(
-                {"error": "Idempotency service unavailable. Transaction rejected for safety."},
-                status=503
+                self.err_service_unavailable,
+                status=self.status_service_unavailable
             )
 
         return None
