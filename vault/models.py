@@ -30,11 +30,26 @@ class Wallet(models.Model):
     objects = WalletManager()
 
     class Meta:
+        indexes = [
+            models.Index(fields=['address', 'network', 'symbol'], name='wallet_addr_net_sym_idx'),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=['address', 'network', 'symbol'],
                 name='unique_wallet_token'
-            )
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(address=''),
+                name='wallet_address_not_empty'
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(network=''),
+                name='wallet_network_not_empty'
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(symbol=''),
+                name='wallet_symbol_not_empty'
+            ),
         ]
 
     def __str__(self):
@@ -140,6 +155,15 @@ class JournalEntry(models.Model):
 
     class Meta:
         verbose_name_plural = "Journal entries"
+        indexes = [
+            models.Index(fields=['reconciled', 'timestamp'], name='journal_rec_timestamp_idx'),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=~models.Q(description=''),
+                name='journalentry_description_not_empty'
+            )
+        ]
 
     def __str__(self):
         return f"Entry {self.id} on {self.timestamp} - {self.description}"
@@ -153,11 +177,18 @@ class Posting(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
+        indexes = [
+            models.Index(fields=['wallet', 'entry_type'], name='posting_wallet_entry_type_idx'),
+        ]
         constraints = [
             models.CheckConstraint(
                 condition=models.Q(amount__gt=Decimal('0.000000000000000000')),
                 name='posting_amount_positive'
-            )
+            ),
+            models.CheckConstraint(
+                condition=models.Q(entry_type__in=['DEBIT', 'CREDIT']),
+                name='posting_entry_type_valid'
+            ),
         ]
 
     def __str__(self):

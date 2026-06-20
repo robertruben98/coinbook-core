@@ -1,4 +1,5 @@
 import pytest
+import uuid
 from decimal import Decimal
 from django.core.exceptions import ValidationError
 from django.db import transaction, IntegrityError
@@ -124,6 +125,102 @@ class TestCoinbookModels:
             )
         assert "Posting amount must be greater than zero." in str(exc_info.value)
 
+
+
+    def test_get_and_lock_calls_select_for_update(self, mocker):
+        wallet = Wallet.objects.create(address="0x123", network="Ethereum", symbol="ETH")
+        spy = mocker.spy(Wallet.objects, 'select_for_update')
+        with transaction.atomic():
+            locked_wallet = Wallet.objects.get_and_lock(wallet.id)
+        spy.assert_called_once()
+        assert locked_wallet == wallet
+
+    def test_create_entry_sorts_postings_to_prevent_deadlocks(self, mocker):
+        w1 = Wallet.objects.create(address="0x1", network="Ethereum", symbol="ETH")
+        w2 = Wallet.objects.create(address="0x2", network="Ethereum", symbol="ETH")
+        w3 = Wallet.objects.create(address="0x3", network="Ethereum", symbol="ETH")
+        
+        sorted_wallets = sorted([w1, w2, w3], key=lambda w: str(w.id))
+        
+        postings_data = [
+            {'wallet_id': sorted_wallets[2].id, 'amount': Decimal('1.0'), 'entry_type': EntryType.CREDIT},
+            {'wallet_id': sorted_wallets[0].id, 'amount': Decimal('2.0'), 'entry_type': EntryType.DEBIT},
+            {'wallet_id': sorted_wallets[1].id, 'amount': Decimal('1.0'), 'entry_type': EntryType.CREDIT},
+        ]
+        
+        spy = mocker.spy(Wallet.objects, 'get_and_lock')
+        
+        JournalEntry.objects.create_entry(
+            description="Multi-wallet balanced transfer",
+            postings_data=postings_data
+        )
+        
+        called_ids = [call.args[0] for call in spy.call_args_list]
+        expected_ids = [w.id for w in sorted_wallets]
+        assert called_ids == expected_ids
+
+    def test_create_entry_non_existent_wallet_raises_validation_error(self):
+        non_existent_id = uuid.uuid4()
+        postings = [
+            {'wallet_id': non_existent_id, 'amount': Decimal('1.0'), 'entry_type': EntryType.CREDIT},
+        ]
+        with pytest.raises(ValidationError) as exc_info:
+            JournalEntry.objects.create_entry(
+                description="Non-existent wallet",
+                postings_data=postings
+            )
+        assert f"Wallet with ID {non_existent_id} does not exist." in str(exc_info.value)
+
+    def test_create_entry_invalid_entry_type_raises_validation_error(self):
+        w = Wallet.objects.create(address="0x1", network="Ethereum", symbol="ETH")
+        postings = [
+            {'wallet_id': w.id, 'amount': Decimal('1.0'), 'entry_type': 'INVALID'},
+        ]
+        with pytest.raises(ValidationError) as exc_info:
+            JournalEntry.objects.create_entry(
+                description="Invalid entry type",
+                postings_data=postings
+            )
+        assert "Invalid entry type: INVALID" in str(exc_info.value)
+
+    def test_posting_amount_positive_constraint(self):
+        w = Wallet.objects.create(address="0x1", network="Ethereum", symbol="ETH")
+        je = JournalEntry.objects.create(description="Test Entry")
+        with pytest.raises(IntegrityError):
+            Posting.objects.create(
+                journal_entry=je,
+                wallet=w,
+                amount=Decimal('-1.0'),
+                entry_type=EntryType.DEBIT
+            )
+
+    def test_posting_entry_type_valid_constraint(self):
+        w = Wallet.objects.create(address="0x1", network="Ethereum", symbol="ETH")
+        je = JournalEntry.objects.create(description="Test Entry")
+        with pytest.raises(IntegrityError):
+            Posting.objects.create(
+                journal_entry=je,
+                wallet=w,
+                amount=Decimal('1.0'),
+                entry_type="INVALID"
+            )
+
+    def test_wallet_address_not_empty_constraint(self):
+        with pytest.raises(IntegrityError):
+            Wallet.objects.create(address="", network="Ethereum", symbol="ETH")
+
+    def test_wallet_network_not_empty_constraint(self):
+        with pytest.raises(IntegrityError):
+            Wallet.objects.create(address="0x1", network="", symbol="ETH")
+
+    def test_wallet_symbol_not_empty_constraint(self):
+        with pytest.raises(IntegrityError):
+            Wallet.objects.create(address="0x1", network="Ethereum", symbol="")
+
+    def test_journalentry_description_not_empty_constraint(self):
+        with pytest.raises(IntegrityError):
+            JournalEntry.objects.create(description="")
+
 @pytest.mark.django_db
 class TestBlockchainReconciliation:
     def test_reconciliation_success(self):
@@ -196,3 +293,12 @@ class TestBlockchainReconciliation:
 
         entry.refresh_from_db()
         assert not entry.reconciled
+
+
+@pytest.mark.django_db(transaction=True)
+class TestWalletGetAndLockOutsideTransaction:
+    def test_get_and_lock_raises_runtime_error_outside_transaction(self):
+        wallet = Wallet.objects.create(address="0x123", network="Ethereum", symbol="ETH")
+        with pytest.raises(RuntimeError) as exc_info:
+            Wallet.objects.get_and_lock(wallet.id)
+        assert "get_and_lock must be called within transaction.atomic()" in str(exc_info.value)
