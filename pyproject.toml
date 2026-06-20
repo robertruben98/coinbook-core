@@ -1,14 +1,29 @@
 [project]
 name = "coinbook-core"
-version = "0.1.0"
-description = "Add your description here"
+version = "1.0.0"
+description = "Double-entry multi-asset cryptocurrency wallet engine with blockchain reconciliation, built with Django, PostgreSQL, Redis, and Celery."
 readme = "README.md"
 requires-python = ">=3.13"
+license = "MIT"
+authors = [
+    { name = "Robert Ruben", email = "robertruben98@gmail.com" },
+]
+keywords = ["django", "cryptocurrency", "double-entry", "ledger", "celery", "redis"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Framework :: Django",
+    "Framework :: Django :: 6.0",
+    "Framework :: Celery",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Office/Business :: Financial :: Accounting",
+]
 dependencies = [
     "celery>=5.6.3",
     "dj-database-url>=3.1.2",
     "django>=6.0.6",
     "django-ninja>=1.6.2",
+    "gunicorn>=26.0.0",
     "psycopg[binary]>=3.3.4",
     "pydantic>=2.13.4",
     "python-dotenv>=1.2.2",

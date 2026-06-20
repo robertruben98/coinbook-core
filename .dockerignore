@@ -8,3 +8,19 @@ db.sqlite3
 *.log
 .git/
 .github/
+
+# Secrets — never copy to Docker context
+.env
+.env.*
+
+# Test files not needed in production image
+vault/test_*.py
+vault/tests.py
+pytest.ini
+.coverage
+htmlcov/
+
+# Dev files
+Makefile
+*.md
+compose*.yaml

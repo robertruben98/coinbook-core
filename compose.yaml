@@ -1,3 +1,13 @@
+# =============================================================================
+# Development Compose — DO NOT use in production
+# =============================================================================
+# Usage: docker compose up --build
+#
+# This file is for local development only. It uses Django's runserver,
+# mounts the source code as a volume for hot-reload, and uses insecure
+# default credentials.
+# =============================================================================
+
 services:
   db:
     image: postgres:16-alpine
@@ -34,7 +44,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       DJANGO_SETTINGS_MODULE: config.settings
       DEBUG: "True"
-      SECRET_KEY: "dev-secret-key-replace-in-prod"
+      SECRET_KEY: "django-insecure-dev-only-key"
     ports:
       - "8000:8000"
     volumes:
@@ -59,7 +69,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       DJANGO_SETTINGS_MODULE: config.settings
       DEBUG: "True"
-      SECRET_KEY: "dev-secret-key-replace-in-prod"
+      SECRET_KEY: "django-insecure-dev-only-key"
     volumes:
       - .:/app
     depends_on:
@@ -74,6 +84,23 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
+
+  celery-beat:
+    build: .
+    environment:
+      DATABASE_URL: postgres://coinbook_user:coinbook_password@db:5432/coinbook_db
+      REDIS_URL: redis://redis:6379/0
+      DJANGO_SETTINGS_MODULE: config.settings
+      DEBUG: "True"
+      SECRET_KEY: "django-insecure-dev-only-key"
+    volumes:
+      - .:/app
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: celery -A config beat --loglevel=info
 
 volumes:
   postgres-data:

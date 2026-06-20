@@ -72,7 +72,33 @@ def test_check_environment_secure_secret_key_in_production():
         'DATABASE_URL': 'postgres://user:pass@host:5432/db',
         'REDIS_URL': 'redis://localhost:6379/0',
         'SECRET_KEY': 'highly-secure-production-only-secret-key',
-        'DEBUG': 'False'
+        'DEBUG': 'False',
+        'ALLOWED_HOSTS': 'myapp.example.com',
     }
     # Should succeed
     check_environment(env)
+
+def test_check_environment_wildcard_allowed_hosts_in_production():
+    env = {
+        'DATABASE_URL': 'postgres://user:pass@host:5432/db',
+        'REDIS_URL': 'redis://localhost:6379/0',
+        'SECRET_KEY': 'highly-secure-production-only-secret-key',
+        'DEBUG': 'False',
+        'ALLOWED_HOSTS': '*',
+    }
+    with pytest.raises(ValueError) as exc_info:
+        check_environment(env)
+    assert "ALLOWED_HOSTS must be explicitly set" in str(exc_info.value)
+
+def test_check_environment_empty_allowed_hosts_in_production():
+    env = {
+        'DATABASE_URL': 'postgres://user:pass@host:5432/db',
+        'REDIS_URL': 'redis://localhost:6379/0',
+        'SECRET_KEY': 'highly-secure-production-only-secret-key',
+        'DEBUG': 'False',
+        'ALLOWED_HOSTS': '',
+    }
+    with pytest.raises(ValueError) as exc_info:
+        check_environment(env)
+    assert "ALLOWED_HOSTS must be explicitly set" in str(exc_info.value)
+

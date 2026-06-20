@@ -8,3 +8,25 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Environment variables (NEVER commit secrets)
+.env
+.env.local
+.env.production
+
+# Database
+db.sqlite3
+
+# Coverage reports
+.coverage
+htmlcov/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,24 +1,28 @@
-# 🪙 Coinbook Core & Blockchain Reconciliation Engine
+# 🪙 Coinbook Core
 
-A high-integrity, multi-asset double-entry cryptocurrency transaction ledger and asynchronous blockchain reconciliation engine built with **Django 6.0**, **PostgreSQL**, **Redis**, and **Celery**.
+A high-integrity, multi-asset double-entry cryptocurrency transaction ledger and asynchronous blockchain reconciliation engine built with **Django 6.0**, **Django Ninja**, **PostgreSQL**, **Redis**, and **Celery**.
 
-This project demonstrates senior-level backend architectural patterns in Python/Django applied to the cryptocurrency domain: handling high-precision decimals (up to 18 decimal places), concurrency safety, database locking, request idempotency, and asynchronous tasks.
+This project demonstrates senior-level backend architectural patterns in Python/Django applied to the cryptocurrency domain: handling high-precision decimals (up to 18 decimal places), concurrency safety, database locking, request idempotency, and asynchronous job scheduling.
 
----
-
-## 🚀 Key Features Demonstrated
-
-1.  **Multi-Asset Double-Entry Bookkeeping:** Implements a strict ledger structure (`Wallet`, `JournalEntry`, `Posting`). Enforces that for every token symbol (`ETH`, `USDC`, `BTC`, etc.) involved in a `JournalEntry` (e.g. transfer, multi-token swap/trade), the sum of debits (token deposits) must exactly equal the sum of credits (token withdrawals), guaranteeing no tokens are created or destroyed.
-2.  **High-Precision Token Balances:** Uses PostgreSQL decimal structures (`max_digits=36`, `decimal_places=18`) to natively and accurately support token decimal granularities (such as ETH Wei values) without floating-point inaccuracies.
-3.  **Concurrency & Lock Safety (`select_for_update`):** Enforces row-level locking on wallets during transaction execution. Locks are acquired on wallets sorted by ID to prevent deadlocks under heavy concurrent API loads.
-4.  **Atomic Updates (`F` Expressions):** Updates balances directly in the database to prevent write-skew and race conditions.
-5.  **Distributed Request Idempotency (Redis Middleware):** Custom middleware locks request paths in Redis during transaction writes, preventing double spending or duplicate postings during client/network retries.
-6.  **Modern Type-Safe APIs (Django Ninja):** Exposes clean, tipado-driven endpoints via Django Ninja using Pydantic schemas.
-7.  **Asynchronous Blockchain Reconciliation (Celery):** An asynchronous job processes block explorer transaction batches (e.g. Etherscan/Solscan history) and reconciles them against Coinbook's internal database record (matching blockchain `tx_hash` against `idempotency_key`), flagging discrepancies.
+> **88 tests · 98% branch coverage · Zero production secrets in codebase**
 
 ---
 
-## 🏛️ System Architecture & Models
+## 🚀 Key Features
+
+| Feature | Implementation |
+|---------|---------------|
+| **Multi-Asset Double-Entry Bookkeeping** | Strict ledger (`Wallet` → `JournalEntry` → `Posting`). For every token symbol, debits must equal credits — no tokens created or destroyed. |
+| **High-Precision Decimals** | `max_digits=36, decimal_places=18` — supports Wei-level granularity without floating-point drift. |
+| **Concurrency Safety** | `select_for_update()` row-level locking with sorted wallet ID acquisition to prevent deadlocks. |
+| **Idempotency Middleware** | Redis-backed distributed locking with UUIDv4 validation, response caching, and **fail-closed** safety for crypto transactions. |
+| **Blockchain Reconciliation** | Celery Beat-scheduled tasks compare explorer transaction histories against local records, flagging amount mismatches, missing entries, and network discrepancies. |
+| **Production-Ready API** | Django Ninja with OpenAPI docs, exception handlers, paginated list endpoints, and conditional docs URL (disabled in production). |
+| **Docker Orchestration** | Multi-stage Dockerfile with Gunicorn, separate dev/prod compose files, healthchecks on all services, and Celery Beat scheduler. |
+
+---
+
+## 🏛️ Architecture
 
 ```mermaid
 classDiagram
@@ -47,13 +51,16 @@ classDiagram
     Wallet "1" *-- "*" Posting : records
 ```
 
-### Multi-Asset Swap Example (1 ETH for 3000 USDC):
-*   **Posting 1:** Billetera Usuario A (ETH): -1.0 ETH (CREDIT)
-*   **Posting 2:** Billetera Liquidity Pool (ETH): +1.0 ETH (DEBIT)
-*   **Posting 3:** Billetera Liquidity Pool (USDC): -3000.0 USDC (CREDIT)
-*   **Posting 4:** Billetera Usuario A (USDC): +3000.0 USDC (DEBIT)
+### Multi-Asset Swap Example (1 ETH → 3000 USDC)
 
-*Result: Sum of ETH debits/credits is 0. Sum of USDC debits/credits is 0. Balance holds.*
+| # | Wallet | Amount | Type | Token |
+|---|--------|--------|------|-------|
+| 1 | User A (ETH) | 1.0 | CREDIT | ETH |
+| 2 | Liquidity Pool (ETH) | 1.0 | DEBIT | ETH |
+| 3 | Liquidity Pool (USDC) | 3000.0 | CREDIT | USDC |
+| 4 | User A (USDC) | 3000.0 | DEBIT | USDC |
+
+*Sum of ETH debits/credits = 0. Sum of USDC debits/credits = 0. Balance holds.*
 
 ---
 
@@ -61,28 +68,58 @@ classDiagram
 
 ### Prerequisites
 
-*   Python 3.12+ (with [uv](https://github.com/astral-sh/uv) installed)
-*   Docker with Compose
+- Python 3.13+ with [uv](https://github.com/astral-sh/uv) installed
+- Docker with Compose (for full stack)
 
-### Local Development
-
-1.  Clone the repository and sync virtual environment using `uv`:
-    ```bash
-    uv sync
-    ```
-2.  Start the Docker container suite (PostgreSQL, Redis, Web App, Celery worker):
-    ```bash
-    docker compose up --build
-    ```
-    The web API OpenAPI docs will be available at `http://localhost:8000/api/docs`.
-
-### Running Tests
-
-Tests run in-memory using an automatic SQLite database fallback, allowing you to run the test suite instantly without starting PostgreSQL or Redis:
+### Quick Start (Development)
 
 ```bash
-uv run pytest
+# Clone and install
+git clone https://github.com/robertruben98/coinbook-core.git
+cd coinbook-core
+cp .env.example .env
+uv sync
+
+# Run tests (no Docker needed — uses SQLite in-memory)
+make test
+
+# Run with coverage
+make coverage
+
+# Start full stack (PostgreSQL + Redis + Django + Celery + Celery Beat)
+make up
 ```
+
+The API docs will be available at `http://localhost:8000/api/docs/`.
+
+### Production Deployment
+
+```bash
+# Generate a secure secret key
+make secret-key
+
+# Configure .env with production values
+cp .env.example .env
+# Edit .env: set DEBUG=False, SECRET_KEY=<generated>, ALLOWED_HOSTS=yourdomain.com, etc.
+
+# Deploy
+make prod
+```
+
+---
+
+## 📡 API Endpoints
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `POST` | `/api/wallets` | Create a new wallet |
+| `GET` | `/api/wallets` | List all wallets (paginated) |
+| `GET` | `/api/wallets/{id}` | Get wallet details |
+| `POST` | `/api/transactions` | Create a double-entry transaction |
+| `GET` | `/api/transactions` | List journal entries (paginated) |
+| `GET` | `/api/health` | Health check |
+
+All mutation endpoints support an optional `Idempotency-Key` header (UUIDv4) for safe retries.
 
 ---
 
@@ -90,16 +127,60 @@ uv run pytest
 
 ```
 coinbook-core/
-├── config/                  # Django project settings, urls, celery worker config
+├── config/
+│   ├── settings.py          # Django settings with env validation & Celery config
+│   ├── celery.py            # Celery app configuration
+│   ├── urls.py              # URL routing
+│   └── wsgi.py              # WSGI entrypoint (Gunicorn)
 ├── vault/
-│   ├── migrations/          # Database schema migrations
-│   ├── api.py               # Django Ninja API schemas and endpoint views
-│   ├── middleware.py        # Redis-backed idempotency middleware
-│   ├── models.py            # Wallet, JournalEntry, and Posting database models & validations
-│   ├── tasks.py             # Celery tasks (Blockchain reconciliation jobs)
-│   └── test_vault.py        # Comprehensive pytest suite
-├── compose.yaml             # Docker Compose configuration
-├── Dockerfile               # Multi-stage production-ready Dockerfile
-├── pytest.ini               # Pytest configuration
-└── pyproject.toml           # Package and dependency configuration via uv
+│   ├── models.py            # Wallet, JournalEntry, Posting — with managers & constraints
+│   ├── api.py               # Django Ninja endpoints, schemas, exception handlers
+│   ├── middleware.py         # Redis-backed idempotency middleware (fail-closed)
+│   ├── tasks.py             # Celery tasks: reconciliation, mock explorer, scheduler
+│   ├── test_vault.py        # Core model & double-entry tests
+│   ├── test_middleware.py   # Idempotency middleware tests
+│   ├── test_reconciliation.py # Blockchain reconciliation tests
+│   ├── test_api_docs.py     # API documentation & endpoint tests
+│   ├── test_health_and_env.py # Health check & environment validation tests
+│   └── test_coverage.py     # Edge case coverage suite
+├── compose.yaml             # Development Docker Compose
+├── compose.prod.yaml        # Production Docker Compose (env_file, Gunicorn)
+├── Dockerfile               # Multi-stage build with non-root user & Gunicorn
+├── Makefile                 # Developer convenience commands
+├── .env.example             # Environment variable template
+├── pyproject.toml           # Package config (uv)
+└── pytest.ini               # Pytest configuration
 ```
+
+---
+
+## 🧪 Testing
+
+```bash
+# Run full suite (88 tests)
+make test
+
+# Run with branch coverage report
+make coverage
+# Output: 98% branch coverage across vault/ and config/
+```
+
+Tests run in-memory using SQLite — no Docker, PostgreSQL, or Redis needed.
+
+---
+
+## ⚙️ Advanced Django Patterns Demonstrated
+
+- **`transaction.atomic()` + `select_for_update()`** — row-level locking with deadlock prevention via sorted wallet acquisition
+- **Custom Model Managers** — `WalletManager.get_and_lock()`, `JournalEntryManager.create_entry()` with multi-asset double-entry validation
+- **Database Constraints** — `CheckConstraint`, `UniqueConstraint` at the DB level for data integrity
+- **Custom Middleware** — Redis-backed distributed idempotency with fail-closed semantics
+- **Celery Beat Scheduling** — periodic blockchain reconciliation with configurable retry behavior
+- **Django Ninja** — type-safe APIs with Pydantic schemas, OpenAPI docs, and global exception handlers
+- **Environment Validation** — startup checks that prevent insecure configurations in production
+
+---
+
+## 📜 License
+
+MIT License — see [LICENSE](LICENSE) for details.

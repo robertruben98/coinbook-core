@@ -53,6 +53,13 @@ def check_environment(env_dict=None):
                 "Security Error: A secure SECRET_KEY must be provided in production (when DEBUG is False)."
             )
 
+        # In production, ALLOWED_HOSTS must be explicitly set
+        allowed_hosts = env_dict.get('ALLOWED_HOSTS', '')
+        if not allowed_hosts or allowed_hosts == '*':
+            raise ValueError(
+                "Security Error: ALLOWED_HOSTS must be explicitly set in production (not '*' or empty)."
+            )
+
 # Run startup checks if not in test suite
 if not ('test' in sys.argv or any('pytest' in arg for arg in sys.argv)):
     check_environment()
@@ -66,7 +73,7 @@ SECRET_KEY = os.environ.get('SECRET_KEY', 'django-insecure-fallback-dev-key')
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.environ.get('DEBUG', 'True') == 'True'
 
-ALLOWED_HOSTS = os.environ.get('ALLOWED_HOSTS', '*').split(',')
+ALLOWED_HOSTS = [h.strip() for h in os.environ.get('ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',') if h.strip()]
 
 
 # Application definition
