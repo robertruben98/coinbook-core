@@ -144,3 +144,14 @@ CELERY_ACCEPT_CONTENT = ['json']
 CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'
 CELERY_TIMEZONE = TIME_ZONE
+
+# Idempotency Configuration settings
+IDEMPOTENCY_LOCK_TTL = int(os.environ.get('IDEMPOTENCY_LOCK_TTL', 60))
+IDEMPOTENCY_RESPONSE_TTL = int(os.environ.get('IDEMPOTENCY_RESPONSE_TTL', 86400))
+IDEMPOTENCY_ERROR_INVALID_FORMAT = {"error": "Invalid Idempotency-Key header format. Must be a valid UUIDv4."}
+IDEMPOTENCY_STATUS_INVALID_FORMAT = 400
+IDEMPOTENCY_ERROR_IN_PROGRESS = {"error": "A request with this idempotency key is already in progress."}
+IDEMPOTENCY_STATUS_IN_PROGRESS = 409
+IDEMPOTENCY_ERROR_SERVICE_UNAVAILABLE = {"error": "Idempotency service unavailable. Transaction rejected for safety."}
+IDEMPOTENCY_STATUS_SERVICE_UNAVAILABLE = 503
+
