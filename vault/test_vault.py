@@ -221,6 +221,125 @@ class TestCoinbookModels:
         with pytest.raises(IntegrityError):
             JournalEntry.objects.create(description="")
 
+    def test_cross_network_swap_success(self):
+        # Swap across Ethereum and Solana networks
+        user_eth_wallet = Wallet.objects.create(address="0xUserEth", network="Ethereum", symbol="ETH")
+        pool_eth_wallet = Wallet.objects.create(address="0xPoolEth", network="Ethereum", symbol="ETH")
+        user_sol_wallet = Wallet.objects.create(address="UserSolAddr", network="Solana", symbol="SOL")
+        pool_sol_wallet = Wallet.objects.create(address="PoolSolAddr", network="Solana", symbol="SOL")
+
+        # Handles up to 18 decimal places precisely in memory/validation
+        eth_amount = Decimal('1.234567')
+        sol_amount = Decimal('45.6789')
+
+        postings = [
+            {'wallet_id': user_eth_wallet.id, 'amount': eth_amount, 'entry_type': EntryType.CREDIT},
+            {'wallet_id': pool_eth_wallet.id, 'amount': eth_amount, 'entry_type': EntryType.DEBIT},
+            {'wallet_id': pool_sol_wallet.id, 'amount': sol_amount, 'entry_type': EntryType.CREDIT},
+            {'wallet_id': user_sol_wallet.id, 'amount': sol_amount, 'entry_type': EntryType.DEBIT},
+        ]
+
+        entry = JournalEntry.objects.create_entry(
+            description="Cross-network swap: 1.234567 ETH for 45.6789 SOL",
+            postings_data=postings
+        )
+
+        assert JournalEntry.objects.count() == 1
+        assert Posting.objects.count() == 4
+
+        user_eth_wallet.refresh_from_db()
+        pool_eth_wallet.refresh_from_db()
+        user_sol_wallet.refresh_from_db()
+        pool_sol_wallet.refresh_from_db()
+
+        assert user_eth_wallet.current_balance == -eth_amount
+        assert pool_eth_wallet.current_balance == eth_amount
+        assert user_sol_wallet.current_balance == sol_amount
+        assert pool_sol_wallet.current_balance == -sol_amount
+
+    def test_swap_invalid_or_unsupported_coin(self):
+        # Attempt to create wallet with unsupported network or symbol
+        with pytest.raises(ValidationError) as exc_info:
+            Wallet.objects.create(address="0xUser", network="Ethereum", symbol="DOGE")
+        assert "Symbol 'DOGE' is not supported" in str(exc_info.value)
+
+        with pytest.raises(ValidationError) as exc_info:
+            Wallet.objects.create(address="0xUser", network="Cardano", symbol="ETH")
+        assert "Network 'Cardano' is not supported" in str(exc_info.value)
+
+        with pytest.raises(ValidationError) as exc_info:
+            Wallet.objects.create(address="0xUser", network="Ethereum", symbol="eth")
+        assert "Must be uppercase alphanumeric" in str(exc_info.value)
+
+    def test_swap_precision_exceeded(self):
+        user_eth_wallet = Wallet.objects.create(address="0xUser", network="Ethereum", symbol="ETH")
+        pool_eth_wallet = Wallet.objects.create(address="0xPool", network="Ethereum", symbol="ETH")
+
+        # Exceeds 18 decimal places (19 decimal places)
+        invalid_amount = Decimal('1.0000000000000000001')
+
+        postings = [
+            {'wallet_id': user_eth_wallet.id, 'amount': invalid_amount, 'entry_type': EntryType.CREDIT},
+            {'wallet_id': pool_eth_wallet.id, 'amount': invalid_amount, 'entry_type': EntryType.DEBIT},
+        ]
+
+        with pytest.raises(ValidationError) as exc_info:
+            JournalEntry.objects.create_entry(
+                description="Failed swap due to precision limit",
+                postings_data=postings
+            )
+        assert "Maximum allowed is 18 decimal places" in str(exc_info.value)
+
+        # Valid exactly 18 decimal places (should not raise ValidationError)
+        valid_amount = Decimal('1.000000000000000001')
+        valid_postings = [
+            {'wallet_id': user_eth_wallet.id, 'amount': valid_amount, 'entry_type': EntryType.CREDIT},
+            {'wallet_id': pool_eth_wallet.id, 'amount': valid_amount, 'entry_type': EntryType.DEBIT},
+        ]
+        
+        # Verify it succeeds
+        JournalEntry.objects.create_entry(
+            description="Successful 18 decimal places swap",
+            postings_data=valid_postings
+        )
+
+    def test_double_entry_check_across_networks(self):
+        # Swap USDT from Ethereum to Solana (network bridge)
+        user_eth_usdt = Wallet.objects.create(address="0xUser", network="Ethereum", symbol="USDT")
+        pool_eth_usdt = Wallet.objects.create(address="0xPool", network="Ethereum", symbol="USDT")
+        pool_sol_usdt = Wallet.objects.create(address="PoolSol", network="Solana", symbol="USDT")
+        user_sol_usdt = Wallet.objects.create(address="UserSol", network="Solana", symbol="USDT")
+
+        # Balanced USDT across networks: 100.5 USDT total debits and credits
+        postings = [
+            {'wallet_id': user_eth_usdt.id, 'amount': Decimal('100.5'), 'entry_type': EntryType.CREDIT},
+            {'wallet_id': pool_eth_usdt.id, 'amount': Decimal('100.5'), 'entry_type': EntryType.DEBIT},
+            {'wallet_id': pool_sol_usdt.id, 'amount': Decimal('100.5'), 'entry_type': EntryType.CREDIT},
+            {'wallet_id': user_sol_usdt.id, 'amount': Decimal('100.5'), 'entry_type': EntryType.DEBIT},
+        ]
+
+        entry = JournalEntry.objects.create_entry(
+            description="Bridge USDT Ethereum to Solana",
+            postings_data=postings
+        )
+
+        assert JournalEntry.objects.count() == 1
+        
+        # Test unbalanced USDT across networks (e.g. 100 debited, but only 99 credited)
+        unbalanced_postings = [
+            {'wallet_id': user_eth_usdt.id, 'amount': Decimal('100.0'), 'entry_type': EntryType.CREDIT},
+            {'wallet_id': pool_eth_usdt.id, 'amount': Decimal('100.0'), 'entry_type': EntryType.DEBIT},
+            {'wallet_id': pool_sol_usdt.id, 'amount': Decimal('99.0'), 'entry_type': EntryType.CREDIT},
+            {'wallet_id': user_sol_usdt.id, 'amount': Decimal('100.0'), 'entry_type': EntryType.DEBIT},
+        ]
+        
+        with pytest.raises(ValidationError) as exc_info:
+            JournalEntry.objects.create_entry(
+                description="Unbalanced USDT cross-network transfer",
+                postings_data=unbalanced_postings
+            )
+        assert "Double-entry bookkeeping mismatch for token 'USDT'" in str(exc_info.value)
+
 @pytest.mark.django_db
 class TestBlockchainReconciliation:
     def test_reconciliation_success(self):

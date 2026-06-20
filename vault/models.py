@@ -29,6 +29,28 @@ class Wallet(models.Model):
 
     objects = WalletManager()
 
+    def clean(self):
+        super().clean()
+        if not self.symbol or not self.network:
+            return  # Let database constraints/fields handle empty/blank validation
+
+        from django.conf import settings
+        supported_symbols = getattr(settings, 'SUPPORTED_SYMBOLS', {'ETH', 'USDC', 'BTC', 'SOL', 'USDT', 'DAI', 'WBTC'})
+        supported_networks = getattr(settings, 'SUPPORTED_NETWORKS', {'Ethereum', 'Solana', 'Bitcoin', 'Tron', 'Arbitrum', 'Polygon', 'Optimism'})
+
+        if not self.symbol.isupper() or not self.symbol.replace('.', '').replace('-', '').isalnum():
+            raise ValidationError(f"Symbol '{self.symbol}' is invalid. Must be uppercase alphanumeric (optionally with dot or hyphen).")
+
+        if self.symbol not in supported_symbols:
+            raise ValidationError(f"Symbol '{self.symbol}' is not supported.")
+
+        if self.network not in supported_networks:
+            raise ValidationError(f"Network '{self.network}' is not supported.")
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        super().save(*args, **kwargs)
+
     class Meta:
         indexes = [
             models.Index(fields=['address', 'network', 'symbol'], name='wallet_addr_net_sym_idx'),
@@ -76,6 +98,13 @@ class JournalEntryManager(models.Manager):
         total debits must equal total credits.
         Updates affected wallets' current balances using select_for_update row locks.
         """
+        if not postings_data:
+            raise ValidationError("A journal entry must have at least one posting.")
+
+        from django.conf import settings
+        supported_symbols = getattr(settings, 'SUPPORTED_SYMBOLS', {'ETH', 'USDC', 'BTC', 'SOL', 'USDT', 'DAI', 'WBTC'})
+        supported_networks = getattr(settings, 'SUPPORTED_NETWORKS', {'Ethereum', 'Solana', 'Bitcoin', 'Tron', 'Arbitrum', 'Polygon', 'Optimism'})
+
         token_balances = defaultdict(lambda: {'debits': Decimal('0'), 'credits': Decimal('0')})
         wallet_ids = [post['wallet_id'] for post in postings_data]
 
@@ -88,18 +117,34 @@ class JournalEntryManager(models.Manager):
                 raise ValidationError(f"Wallet with ID {wallet_id} does not exist.")
             
             wallet = wallets_map[wallet_id]
-            amount = Decimal(str(post['amount']))
-            entry_type = post['entry_type']
 
+            if wallet.symbol not in supported_symbols:
+                raise ValidationError(f"Symbol '{wallet.symbol}' is not supported.")
+            if wallet.network not in supported_networks:
+                raise ValidationError(f"Network '{wallet.network}' is not supported.")
+
+            entry_type = post.get('entry_type')
+            if entry_type not in [EntryType.DEBIT, EntryType.CREDIT]:
+                raise ValidationError(f"Invalid entry type: {entry_type}")
+
+            amount = Decimal(str(post['amount']))
             if amount <= 0:
                 raise ValidationError("Posting amount must be greater than zero.")
+
+            if amount.normalize().as_tuple().exponent < -18:
+                raise ValidationError(
+                    f"Posting amount {amount} has too many decimal places. "
+                    f"Maximum allowed is 18 decimal places."
+                )
 
             if entry_type == EntryType.DEBIT:
                 token_balances[wallet.symbol]['debits'] += amount
             elif entry_type == EntryType.CREDIT:
                 token_balances[wallet.symbol]['credits'] += amount
-            else:
-                raise ValidationError(f"Invalid entry type: {entry_type}")
+
+        # Basic validation passed; now verify that there are at least two postings to make a balanced double entry
+        if len(postings_data) < 2:
+            raise ValidationError("A journal entry must have at least two postings to be balanced.")
 
         # Validate double-entry constraint per token symbol
         for symbol, balances in token_balances.items():
@@ -133,12 +178,12 @@ class JournalEntryManager(models.Manager):
                 entry_type=entry_type
             )
 
-            # Update balance atomically
+            # Update balance atomically using locked wallet in Python to preserve exact decimal precision on SQLite
             if entry_type == EntryType.DEBIT:
-                wallet.current_balance = models.F('current_balance') + amount
+                wallet.current_balance += amount
             else:
                 # Debit represents money coming in, Credit represents money going out
-                wallet.current_balance = models.F('current_balance') - amount
+                wallet.current_balance -= amount
             
             wallet.save(update_fields=['current_balance', 'updated_at'])
 
