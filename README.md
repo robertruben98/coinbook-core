@@ -1,10 +1,15 @@
 # 🪙 Coinbook Core
 
+[![CI](https://github.com/robertruben98/coinbook-core/actions/workflows/ci.yml/badge.svg)](https://github.com/robertruben98/coinbook-core/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.13%2B-blue)
+![Django](https://img.shields.io/badge/Django-6.0-092E20?logo=django&logoColor=white)
+![License: MIT](https://img.shields.io/badge/license-MIT-green)
+
 A high-integrity, multi-asset double-entry cryptocurrency transaction ledger and asynchronous blockchain reconciliation engine built with **Django 6.0**, **Django Ninja**, **PostgreSQL**, **Redis**, and **Celery**.
 
 This project demonstrates senior-level backend architectural patterns in Python/Django applied to the cryptocurrency domain: handling high-precision decimals (up to 18 decimal places), concurrency safety, database locking, request idempotency, and asynchronous job scheduling.
 
-> **88 tests · 98% branch coverage · Zero production secrets in codebase**
+> **90 tests · 98% branch coverage · Zero production secrets in codebase**
 
 ---
 
