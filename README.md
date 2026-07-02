@@ -162,7 +162,7 @@ coinbook-core/
 ## 🧪 Testing
 
 ```bash
-# Run full suite (88 tests)
+# Run full suite (90 tests)
 make test
 
 # Run with branch coverage report
